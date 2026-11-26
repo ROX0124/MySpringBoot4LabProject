@@ -1,0 +1,5 @@
+==========================================
+     My Spring Boot Lab Project
+     LG CNS AM Inspire Camp 7th
+     Spring Boot ${spring-boot.version}
+==========================================
