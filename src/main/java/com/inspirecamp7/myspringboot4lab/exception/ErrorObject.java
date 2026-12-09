@@ -10,16 +10,18 @@ import java.util.Locale;
 public class ErrorObject {
 
     private Integer statusCode;
+
     private String message;
+
     private String timestamp;
 
     public String getTimestamp() {
 
-        LocalDateTime ldt = LocalDateTime.now();
-
-        return DateTimeFormatter.ofPattern(
-                "yyyy-MM-dd HH:mm:ss E a",
-                Locale.KOREA
-        ).format(ldt);
+        return LocalDateTime.now().format(
+                DateTimeFormatter.ofPattern(
+                        "yyyy-MM-dd HH:mm:ss E a",
+                        Locale.KOREA
+                )
+        );
     }
 }

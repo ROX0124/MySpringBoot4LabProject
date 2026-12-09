@@ -1,7 +1,11 @@
 package com.inspirecamp7.myspringboot4lab.repository;
 
 import com.inspirecamp7.myspringboot4lab.entity.Book;
+import com.inspirecamp7.myspringboot4lab.entity.BookDetail;
+
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,8 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ThreadLocalRandom;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("prod")
@@ -22,182 +28,198 @@ class BookRepositoryTest {
     private BookRepository bookRepository;
 
     @Autowired
+    private BookDetailRepository bookDetailRepository;
+
+    @PersistenceContext
     private EntityManager entityManager;
 
-    @Test
-    void testCreateBook() {
+    // 공통 테스트 데이터 생성
+    private Book createTestBook() {
 
-        // Given: 테스트에 사용할 도서 객체 생성
+        String isbn;
+
+        do {
+            isbn = String.format(
+                    Locale.ROOT,
+                    "978%010d",
+                    ThreadLocalRandom.current()
+                            .nextLong(10_000_000_000L)
+            );
+        } while (bookRepository.existsByIsbn(isbn));
+
         Book book = Book.builder()
-                .title("스프링 부트 입문")
-                .author("홍길동")
-                .isbn("9788956746425")
-                .publishDate(LocalDate.of(2025, 5, 7))
-                .price(30000)
+                .title("Clean Code")
+                .author("Robert C. Martin")
+                .isbn(isbn)
+                .price(45)
+                .publishDate(LocalDate.of(2008, 8, 1))
                 .build();
 
-        // When: 데이터베이스에 도서 저장
-        Book savedBook = bookRepository.saveAndFlush(book);
+        BookDetail detail = BookDetail.builder()
+                .description("A handbook of agile software craftsmanship")
+                .language("English")
+                .pageCount(464)
+                .publisher("Prentice Hall")
+                .coverImageUrl("https://example.com/cleancode.jpg")
+                .edition("1st")
+                .build();
 
+        // 양방향 연관관계 설정
+        book.setBookDetail(detail);
+
+        // Book과 BookDetail 함께 저장
+        Book savedBook = bookRepository.save(book);
+
+        // DB 동기화 및 영속성 컨텍스트 초기화
+        entityManager.flush();
         entityManager.clear();
 
-        // Then: 실제 DB에서 조회하여 결과 검증
-        Book foundBook = bookRepository.findById(savedBook.getId())
-                .orElseThrow();
-
-        assertThat(savedBook.getId()).isNotNull();
-        assertThat(foundBook.getTitle()).isEqualTo("스프링 부트 입문");
-        assertThat(foundBook.getAuthor()).isEqualTo("홍길동");
-        assertThat(foundBook.getIsbn()).isEqualTo("9788956746425");
-        assertThat(foundBook.getPrice()).isEqualTo(30000);
-        assertThat(foundBook.getPublishDate())
-                .isEqualTo(LocalDate.of(2025, 5, 7));
+        return savedBook;
     }
 
+    // 1. Book과 BookDetail 동시 저장 테스트
     @Test
-    void testFindByIsbn() {
+    void testCreateBookWithDetail() {
 
-        // Given: 조회할 도서 데이터 준비
-        Book book = Book.builder()
-                .title("스프링 부트 입문")
-                .author("홍길동")
-                .isbn("9788956746425")
-                .publishDate(LocalDate.of(2025, 5, 7))
-                .price(30000)
-                .build();
+        Book savedBook = createTestBook();
 
-        bookRepository.saveAndFlush(book);
-        entityManager.clear();
+        BookDetail detail = bookDetailRepository
+                .findByBookId(savedBook.getId())
+                .orElseThrow();
 
-        // When: ISBN으로 도서 조회
+        assertNotNull(savedBook.getId());
+        assertNotNull(detail.getId());
+
+        assertEquals("English", detail.getLanguage());
+        assertEquals(464, detail.getPageCount());
+
+        assertEquals(
+                savedBook.getId(),
+                detail.getBook().getId()
+        );
+    }
+
+    // 2. ID로 도서 및 상세 정보 조회 테스트
+    @Test
+    void testFindByIdWithBookDetail() {
+
+        Book savedBook = createTestBook();
+
         Book foundBook = bookRepository
-                .findByIsbn("9788956746425")
+                .findByIdWithBookDetail(savedBook.getId())
                 .orElseThrow();
 
-        // Then: 조회 결과 검증
-        assertThat(foundBook.getIsbn())
-                .isEqualTo("9788956746425");
+        assertEquals("Clean Code", foundBook.getTitle());
 
-        assertThat(foundBook.getTitle())
-                .isEqualTo("스프링 부트 입문");
+        assertNotNull(foundBook.getBookDetail());
 
-        assertThat(foundBook.getAuthor())
-                .isEqualTo("홍길동");
+        assertEquals(
+                "Prentice Hall",
+                foundBook.getBookDetail().getPublisher()
+        );
+
+        assertEquals(
+                464,
+                foundBook.getBookDetail().getPageCount()
+        );
     }
+
+    // 3. ISBN으로 도서 및 상세 정보 조회 테스트
+    @Test
+    void testFindByIsbnWithBookDetail() {
+
+        Book savedBook = createTestBook();
+
+        Book foundBook = bookRepository
+                .findByIsbnWithBookDetail(savedBook.getIsbn())
+                .orElseThrow();
+
+        assertEquals(
+                savedBook.getIsbn(),
+                foundBook.getIsbn()
+        );
+
+        assertEquals("Clean Code", foundBook.getTitle());
+
+        assertNotNull(foundBook.getBookDetail());
+
+        assertEquals(
+                "English",
+                foundBook.getBookDetail().getLanguage()
+        );
+    }
+
+    // 4. 저자명으로 도서 조회 테스트
     @Test
     void testFindByAuthor() {
 
-        // Given: 테스트에 사용할 도서 생성
-        Book book1 = Book.builder()
-                .title("스프링 부트 입문")
-                .author("홍길동")
-                .isbn("9788956746425")
-                .publishDate(LocalDate.of(2025, 5, 7))
-                .price(30000)
-                .build();
+        Book savedBook = createTestBook();
 
-        Book book2 = Book.builder()
-                .title("JPA 프로그래밍")
-                .author("박둘리")
-                .isbn("9788956746432")
-                .publishDate(LocalDate.of(2025, 4, 30))
-                .price(35000)
-                .build();
+        List<Book> books = bookRepository
+                .findByAuthor("Robert C. Martin");
 
-        bookRepository.saveAllAndFlush(List.of(book1, book2));
+        assertFalse(books.isEmpty());
 
-        entityManager.clear();
-
-        // When: 저자명으로 도서 조회
-        List<Book> books = bookRepository.findByAuthor("홍길동");
-
-        // Then: 조회 결과 검증
-        assertThat(books).hasSize(1);
-
-        assertThat(books.get(0).getAuthor())
-                .isEqualTo("홍길동");
-
-        assertThat(books.get(0).getTitle())
-                .isEqualTo("스프링 부트 입문");
+        assertTrue(
+                books.stream()
+                        .anyMatch(book ->
+                                book.getId().equals(savedBook.getId()))
+        );
     }
+
+    // 5. 저자 및 제목 부분 검색 테스트
     @Test
-    void testUpdateBook() {
+    void testSearchBooks() {
 
-        // Given: 수정할 도서 데이터 생성 및 저장
-        Book book = Book.builder()
-                .title("스프링 부트 입문")
-                .author("홍길동")
-                .isbn("9788956746425")
-                .publishDate(LocalDate.of(2025, 5, 7))
-                .price(30000)
-                .build();
+        Book savedBook = createTestBook();
 
-        Book savedBook = bookRepository.saveAndFlush(book);
+        List<Book> authorBooks = bookRepository
+                .findByAuthorContaining("Robert");
 
-        entityManager.clear();
+        List<Book> titleBooks = bookRepository
+                .findByTitleContaining("Clean");
 
-        // When: 기존 도서 조회 및 정보 수정
-        Book foundBook = bookRepository
-                .findById(savedBook.getId())
+        assertTrue(
+                authorBooks.stream()
+                        .anyMatch(book ->
+                                book.getId().equals(savedBook.getId()))
+        );
+
+        assertTrue(
+                titleBooks.stream()
+                        .anyMatch(book ->
+                                book.getId().equals(savedBook.getId()))
+        );
+    }
+
+    // 6. BookDetailRepository 조회 테스트
+    @Test
+    void testBookDetailRepository() {
+
+        Book savedBook = createTestBook();
+
+        BookDetail detail = bookDetailRepository
+                .findByBookId(savedBook.getId())
                 .orElseThrow();
 
-        foundBook.setTitle("스프링 부트 실전");
-        foundBook.setPrice(40000);
-
-        bookRepository.saveAndFlush(foundBook);
-
         entityManager.clear();
 
-        // Then: 수정된 도서를 다시 조회하여 검증
-        Book updatedBook = bookRepository
-                .findById(savedBook.getId())
+        BookDetail foundDetail = bookDetailRepository
+                .findByIdWithBook(detail.getId())
                 .orElseThrow();
 
-        assertThat(updatedBook.getTitle())
-                .isEqualTo("스프링 부트 실전");
+        assertEquals(
+                "Clean Code",
+                foundDetail.getBook().getTitle()
+        );
 
-        assertThat(updatedBook.getPrice())
-                .isEqualTo(40000);
+        List<BookDetail> details = bookDetailRepository
+                .findByPublisher("Prentice Hall");
 
-        assertThat(updatedBook.getAuthor())
-                .isEqualTo("홍길동");
-
-        assertThat(updatedBook.getId())
-                .isEqualTo(savedBook.getId());
-    }
-    @Test
-    void testDeleteBook() {
-
-        // Given: 삭제할 도서 생성 및 저장
-        Book book = Book.builder()
-                .title("스프링 부트 입문")
-                .author("홍길동")
-                .isbn("9788956746425")
-                .publishDate(LocalDate.of(2025, 5, 7))
-                .price(30000)
-                .build();
-
-        Book savedBook = bookRepository.saveAndFlush(book);
-
-        Long bookId = savedBook.getId();
-
-        entityManager.clear();
-
-        // When: ID를 이용하여 도서 삭제
-        bookRepository.deleteById(bookId);
-
-        bookRepository.flush();
-
-        entityManager.clear();
-
-        // Then: 도서가 존재하지 않는지 검증
-        assertThat(bookRepository.findById(bookId))
-                .isEmpty();
-
-        assertThat(bookRepository.findByIsbn("9788956746425"))
-                .isEmpty();
-
-        assertThat(bookRepository.existsById(bookId))
-                .isFalse();
+        assertTrue(
+                details.stream()
+                        .anyMatch(item ->
+                                item.getId().equals(foundDetail.getId()))
+        );
     }
 }

@@ -17,43 +17,59 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 public class DefaultExceptionAdvice {
 
-    private final Logger LOGGER =
-            LoggerFactory.getLogger(DefaultExceptionAdvice.class);
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(
+                    DefaultExceptionAdvice.class
+            );
 
     // 1. 비즈니스 예외 처리
     @ExceptionHandler(BusinessException.class)
-    public ResponseEntity<ErrorObject> handleResourceNotFoundException(
+    public ResponseEntity<ErrorObject>
+    handleResourceNotFoundException(
             BusinessException ex) {
 
         ErrorObject errorObject = new ErrorObject();
 
-        errorObject.setStatusCode(ex.getHttpStatus().value());
+        errorObject.setStatusCode(
+                ex.getHttpStatus().value()
+        );
+
         errorObject.setMessage(ex.getMessage());
 
         LOGGER.error(ex.getMessage(), ex);
 
         return new ResponseEntity<>(
-                errorObject, ex.getHttpStatus());
+                errorObject,
+                ex.getHttpStatus()
+        );
     }
 
-    // 2. 유효성 검사 예외 처리
+    // 2. DTO 유효성 검사 예외 처리
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorObject> handleValidationException(
+    public ResponseEntity<ErrorObject>
+    handleValidationException(
             MethodArgumentNotValidException ex) {
 
-        String errorMessage = ex.getBindingResult()
+        String message = ex.getBindingResult()
                 .getFieldErrors()
                 .stream()
-                .map(error -> error.getField() + ": "
-                        + error.getDefaultMessage())
+                .map(error ->
+                        error.getField()
+                                + ": "
+                                + error.getDefaultMessage())
                 .collect(Collectors.joining(", "));
 
         ErrorObject errorObject = new ErrorObject();
 
-        errorObject.setStatusCode(HttpStatus.BAD_REQUEST.value());
-        errorObject.setMessage(errorMessage);
+        errorObject.setStatusCode(
+                HttpStatus.BAD_REQUEST.value()
+        );
+
+        errorObject.setMessage(message);
 
         return new ResponseEntity<>(
-                errorObject, HttpStatus.BAD_REQUEST);
+                errorObject,
+                HttpStatus.BAD_REQUEST
+        );
     }
 }
