@@ -6,13 +6,14 @@ import com.inspirecamp7.myspringboot4lab.exception.ErrorObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import java.util.stream.Collectors;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @RestControllerAdvice
 public class DefaultExceptionAdvice {
@@ -44,32 +45,33 @@ public class DefaultExceptionAdvice {
         );
     }
 
-    // 2. DTO 유효성 검사 예외 처리
+    // 2. DTO 유효성 검사 예외 처리 (제출 2-5)
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorObject>
+    public ResponseEntity<Map<String, Object>>
     handleValidationException(
             MethodArgumentNotValidException ex) {
 
-        String message = ex.getBindingResult()
+        // 필드별 오류 메시지 저장
+        Map<String, String> errors = new LinkedHashMap<>();
+
+        ex.getBindingResult()
                 .getFieldErrors()
-                .stream()
-                .map(error ->
-                        error.getField()
-                                + ": "
-                                + error.getDefaultMessage())
-                .collect(Collectors.joining(", "));
+                .forEach(error ->
+                        errors.putIfAbsent(
+                                error.getField(),
+                                error.getDefaultMessage()
+                        )
+                );
 
-        ErrorObject errorObject = new ErrorObject();
+        // 오류 응답 데이터 생성
+        Map<String, Object> response = new LinkedHashMap<>();
 
-        errorObject.setStatusCode(
-                HttpStatus.BAD_REQUEST.value()
-        );
+        response.put("status", 400);
+        response.put("message", "Validation Failed");
+        response.put("timestamp", LocalDateTime.now().toString());
+        response.put("errors", errors);
 
-        errorObject.setMessage(message);
-
-        return new ResponseEntity<>(
-                errorObject,
-                HttpStatus.BAD_REQUEST
-        );
+        // HTTP 400 Bad Request 반환
+        return ResponseEntity.badRequest().body(response);
     }
 }

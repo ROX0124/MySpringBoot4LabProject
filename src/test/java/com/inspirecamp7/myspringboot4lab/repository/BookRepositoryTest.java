@@ -2,6 +2,7 @@ package com.inspirecamp7.myspringboot4lab.repository;
 
 import com.inspirecamp7.myspringboot4lab.entity.Book;
 import com.inspirecamp7.myspringboot4lab.entity.BookDetail;
+import com.inspirecamp7.myspringboot4lab.entity.Publisher;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,13 +30,25 @@ class BookRepositoryTest {
     private BookRepository bookRepository;
 
     @Autowired
-    private BookDetailRepository bookDetailRepository;
+    private PublisherRepository publisherRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
 
-    // 공통 테스트 데이터 생성
-    private Book createTestBook() {
+    // 공통 출판사 생성
+    private Publisher createPublisher() {
+
+        Publisher publisher = Publisher.builder()
+                .name("Test Publisher " + UUID.randomUUID())
+                .establishedDate(LocalDate.of(1993, 1, 1))
+                .address("Test Address")
+                .build();
+
+        return publisherRepository.save(publisher);
+    }
+
+    // 테스트용 ISBN 생성
+    private String createIsbn() {
 
         String isbn;
 
@@ -47,179 +61,186 @@ class BookRepositoryTest {
             );
         } while (bookRepository.existsByIsbn(isbn));
 
+        return isbn;
+    }
+
+    // 공통 도서 생성
+    private Book createBook(
+            Publisher publisher, String title) {
+
         Book book = Book.builder()
-                .title("Clean Code")
-                .author("Robert C. Martin")
-                .isbn(isbn)
-                .price(45)
-                .publishDate(LocalDate.of(2008, 8, 1))
+                .title(title)
+                .author("Craig Walls")
+                .isbn(createIsbn())
+                .price(45000)
+                .publishDate(LocalDate.of(2016, 1, 30))
                 .build();
 
-        BookDetail detail = BookDetail.builder()
-                .description("A handbook of agile software craftsmanship")
-                .language("English")
-                .pageCount(464)
-                .publisher("Prentice Hall")
-                .coverImageUrl("https://example.com/cleancode.jpg")
-                .edition("1st")
-                .build();
+        // 출판사 연관관계 설정
+        book.setPublisher(publisher);
 
-        // 양방향 연관관계 설정
-        book.setBookDetail(detail);
+        return bookRepository.save(book);
+    }
 
-        // Book과 BookDetail 함께 저장
-        Book savedBook = bookRepository.save(book);
+    // 1. 출판사별 도서 조회
+    @Test
+    void testFindByPublisherId() {
 
-        // DB 동기화 및 영속성 컨텍스트 초기화
+        Publisher publisher = createPublisher();
+
+        createBook(publisher, "Spring Boot in Action");
+        createBook(publisher, "Kotlin in Action");
+
         entityManager.flush();
         entityManager.clear();
 
-        return savedBook;
-    }
+        List<Book> books = bookRepository
+                .findByPublisherId(publisher.getId());
 
-    // 1. Book과 BookDetail 동시 저장 테스트
-    @Test
-    void testCreateBookWithDetail() {
+        assertEquals(2, books.size());
 
-        Book savedBook = createTestBook();
-
-        BookDetail detail = bookDetailRepository
-                .findByBookId(savedBook.getId())
-                .orElseThrow();
-
-        assertNotNull(savedBook.getId());
-        assertNotNull(detail.getId());
-
-        assertEquals("English", detail.getLanguage());
-        assertEquals(464, detail.getPageCount());
-
-        assertEquals(
-                savedBook.getId(),
-                detail.getBook().getId()
+        assertTrue(
+                books.stream().allMatch(book ->
+                        publisher.getId().equals(
+                                book.getPublisher().getId()
+                        ))
         );
     }
 
-    // 2. ID로 도서 및 상세 정보 조회 테스트
+    // 2. 출판사별 도서 수 조회
     @Test
-    void testFindByIdWithBookDetail() {
+    void testCountByPublisherId() {
 
-        Book savedBook = createTestBook();
+        Publisher publisher = createPublisher();
+
+        createBook(publisher, "Spring Boot in Action");
+        createBook(publisher, "Kotlin in Action");
+
+        entityManager.flush();
+        entityManager.clear();
+
+        Long count = bookRepository
+                .countByPublisherId(publisher.getId());
+
+        assertEquals(2L, count);
+    }
+
+    // 3. Book, BookDetail, Publisher 동시 조회
+    @Test
+    void testFindByIdWithAllDetails() {
+
+        Publisher publisher = createPublisher();
+
+        Book book = createBook(
+                publisher,
+                "Spring Boot in Action"
+        );
+
+        BookDetail detail = BookDetail.builder()
+                .description("Spring Boot Guide")
+                .language("English")
+                .pageCount(264)
+                .publisher(publisher.getName())
+                .edition("1st Edition")
+                .build();
+
+        book.setBookDetail(detail);
+
+        entityManager.flush();
+        entityManager.clear();
 
         Book foundBook = bookRepository
-                .findByIdWithBookDetail(savedBook.getId())
+                .findByIdWithAllDetails(book.getId())
                 .orElseThrow();
 
-        assertEquals("Clean Code", foundBook.getTitle());
-
+        assertNotNull(foundBook.getPublisher());
         assertNotNull(foundBook.getBookDetail());
 
         assertEquals(
-                "Prentice Hall",
-                foundBook.getBookDetail().getPublisher()
+                publisher.getId(),
+                foundBook.getPublisher().getId()
         );
 
         assertEquals(
-                464,
+                264,
                 foundBook.getBookDetail().getPageCount()
         );
     }
 
-    // 3. ISBN으로 도서 및 상세 정보 조회 테스트
+    // 4. 대소문자를 구분하지 않는 검색
     @Test
-    void testFindByIsbnWithBookDetail() {
+    void testSearchIgnoreCase() {
 
-        Book savedBook = createTestBook();
+        Publisher publisher = createPublisher();
 
-        Book foundBook = bookRepository
-                .findByIsbnWithBookDetail(savedBook.getIsbn())
-                .orElseThrow();
-
-        assertEquals(
-                savedBook.getIsbn(),
-                foundBook.getIsbn()
+        Book book = createBook(
+                publisher,
+                "Spring Boot in Action"
         );
 
-        assertEquals("Clean Code", foundBook.getTitle());
-
-        assertNotNull(foundBook.getBookDetail());
-
-        assertEquals(
-                "English",
-                foundBook.getBookDetail().getLanguage()
-        );
-    }
-
-    // 4. 저자명으로 도서 조회 테스트
-    @Test
-    void testFindByAuthor() {
-
-        Book savedBook = createTestBook();
-
-        List<Book> books = bookRepository
-                .findByAuthor("Robert C. Martin");
-
-        assertFalse(books.isEmpty());
-
-        assertTrue(
-                books.stream()
-                        .anyMatch(book ->
-                                book.getId().equals(savedBook.getId()))
-        );
-    }
-
-    // 5. 저자 및 제목 부분 검색 테스트
-    @Test
-    void testSearchBooks() {
-
-        Book savedBook = createTestBook();
-
-        List<Book> authorBooks = bookRepository
-                .findByAuthorContaining("Robert");
-
-        List<Book> titleBooks = bookRepository
-                .findByTitleContaining("Clean");
-
-        assertTrue(
-                authorBooks.stream()
-                        .anyMatch(book ->
-                                book.getId().equals(savedBook.getId()))
-        );
-
-        assertTrue(
-                titleBooks.stream()
-                        .anyMatch(book ->
-                                book.getId().equals(savedBook.getId()))
-        );
-    }
-
-    // 6. BookDetailRepository 조회 테스트
-    @Test
-    void testBookDetailRepository() {
-
-        Book savedBook = createTestBook();
-
-        BookDetail detail = bookDetailRepository
-                .findByBookId(savedBook.getId())
-                .orElseThrow();
-
+        entityManager.flush();
         entityManager.clear();
 
-        BookDetail foundDetail = bookDetailRepository
-                .findByIdWithBook(detail.getId())
+        List<Book> authorBooks = bookRepository
+                .findByAuthorContainingIgnoreCase("CRAIG");
+
+        List<Book> titleBooks = bookRepository
+                .findByTitleContainingIgnoreCase("spring");
+
+        assertTrue(
+                authorBooks.stream().anyMatch(item ->
+                        item.getId().equals(book.getId()))
+        );
+
+        assertTrue(
+                titleBooks.stream().anyMatch(item ->
+                        item.getId().equals(book.getId()))
+        );
+    }
+
+    // 5. 도서의 출판사 변경
+    @Test
+    void testChangePublisher() {
+
+        Publisher oldPublisher = createPublisher();
+        Publisher newPublisher = createPublisher();
+
+        Book book = createBook(
+                oldPublisher,
+                "Spring Boot in Action"
+        );
+
+        // 출판사 변경
+        book.setPublisher(newPublisher);
+
+        // 양방향 객체 참조 확인
+        assertFalse(oldPublisher.getBooks().contains(book));
+        assertTrue(newPublisher.getBooks().contains(book));
+
+        entityManager.flush();
+        entityManager.clear();
+
+        Book foundBook = bookRepository
+                .findByIdWithAllDetails(book.getId())
                 .orElseThrow();
 
         assertEquals(
-                "Clean Code",
-                foundDetail.getBook().getTitle()
+                newPublisher.getId(),
+                foundBook.getPublisher().getId()
         );
 
-        List<BookDetail> details = bookDetailRepository
-                .findByPublisher("Prentice Hall");
+        assertEquals(
+                0L,
+                bookRepository.countByPublisherId(
+                        oldPublisher.getId()
+                )
+        );
 
-        assertTrue(
-                details.stream()
-                        .anyMatch(item ->
-                                item.getId().equals(foundDetail.getId()))
+        assertEquals(
+                1L,
+                bookRepository.countByPublisherId(
+                        newPublisher.getId()
+                )
         );
     }
 }

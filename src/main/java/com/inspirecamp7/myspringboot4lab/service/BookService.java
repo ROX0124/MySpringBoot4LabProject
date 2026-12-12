@@ -3,11 +3,13 @@ package com.inspirecamp7.myspringboot4lab.service;
 import com.inspirecamp7.myspringboot4lab.dto.BookDTO;
 import com.inspirecamp7.myspringboot4lab.entity.Book;
 import com.inspirecamp7.myspringboot4lab.entity.BookDetail;
+import com.inspirecamp7.myspringboot4lab.entity.Publisher;
 import com.inspirecamp7.myspringboot4lab.exception.BusinessException;
+import com.inspirecamp7.myspringboot4lab.exception.ErrorCode;
 import com.inspirecamp7.myspringboot4lab.repository.BookRepository;
+import com.inspirecamp7.myspringboot4lab.repository.PublisherRepository;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,132 +21,166 @@ import java.util.List;
 public class BookService {
 
     private final BookRepository bookRepository;
+    private final PublisherRepository publisherRepository;
+
 
     // ==========================================
-    // 제출 2-3 기존 메서드 (임시 유지)
+    // 공통 메서드
     // ==========================================
 
-    // 1. 기존 도서 등록
-    @Transactional
-    public BookDTO.BookResponse createBook(
-            BookDTO.BookCreateRequest request) {
+    // 출판사 존재 여부 검증
+    private Publisher findPublisher(Long publisherId) {
 
-        if (bookRepository.existsByIsbn(request.getIsbn())) {
+        return publisherRepository.findById(publisherId)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.PUBLISHER_NOT_FOUND,
+                        publisherId
+                ));
+    }
+
+    // ISBN 중복 검사
+    private void validateIsbn(
+            String isbn, Long currentBookId) {
+
+        String normalizedIsbn = isbn.replace("-", "");
+
+        boolean duplicate = bookRepository
+                .findByNormalizedIsbn(normalizedIsbn)
+                .stream()
+                .anyMatch(book ->
+                        !book.getId().equals(currentBookId));
+
+        if (duplicate) {
+
             throw new BusinessException(
-                    "이미 등록된 ISBN입니다: " + request.getIsbn(),
-                    HttpStatus.CONFLICT
+                    ErrorCode.ISBN_DUPLICATE,
+                    isbn
+            );
+        }
+    }
+
+    // Entity를 응답 DTO로 변환
+    private BookDTO.Response toResponse(Book book) {
+
+        Long bookCount = null;
+
+        if (book.getPublisher() != null) {
+
+            bookCount = bookRepository.countByPublisherId(
+                    book.getPublisher().getId()
             );
         }
 
-        Book book = Book.builder()
-                .title(request.getTitle())
-                .author(request.getAuthor())
-                .isbn(request.getIsbn())
-                .price(request.getPrice())
-                .publishDate(request.getPublishDate())
-                .build();
-
-        Book savedBook = bookRepository.save(book);
-
-        return BookDTO.BookResponse.fromEntity(savedBook);
+        return BookDTO.Response.fromEntity(book, bookCount);
     }
 
-    // 2. 기존 전체 도서 조회
-    public List<BookDTO.BookResponse> getAllBooks() {
 
-        return bookRepository.findAll()
+    // ==========================================
+    // 제출 2-5: 조회 및 검색
+    // ==========================================
+
+    // 1. 전체 도서 조회
+    public List<BookDTO.Response> getAllBooks() {
+
+        return bookRepository.findAllWithAllDetails()
                 .stream()
-                .map(BookDTO.BookResponse::fromEntity)
+                .map(this::toResponse)
                 .toList();
     }
 
-    // 3. 기존 ID로 도서 조회
-    public BookDTO.BookResponse getBookById(Long id) {
+    // 2. ID로 도서 상세 조회
+    public BookDTO.Response getBookById(Long id) {
 
-        Book book = bookRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(
-                        "Book not found with id: " + id,
-                        HttpStatus.NOT_FOUND
-                ));
-
-        return BookDTO.BookResponse.fromEntity(book);
-    }
-
-    // 4. 기존 ISBN으로 도서 조회
-    public BookDTO.BookResponse getBookByIsbn(String isbn) {
-
-        Book book = bookRepository.findByIsbn(isbn)
-                .orElseThrow(() -> new BusinessException(
-                        "Book not found with isbn: " + isbn,
-                        HttpStatus.NOT_FOUND
-                ));
-
-        return BookDTO.BookResponse.fromEntity(book);
-    }
-
-    // 5. 기존 도서 부분 수정
-    @Transactional
-    public BookDTO.BookResponse updateBook(
-            Long id, BookDTO.BookUpdateRequest request) {
-
-        Book existBook = bookRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(
-                        "Book not found with id: " + id,
-                        HttpStatus.NOT_FOUND
-                ));
-
-        if (request.getTitle() != null) {
-            existBook.setTitle(request.getTitle());
-        }
-
-        if (request.getAuthor() != null) {
-            existBook.setAuthor(request.getAuthor());
-        }
-
-        if (request.getPrice() != null) {
-            existBook.setPrice(request.getPrice());
-        }
-
-        if (request.getPublishDate() != null) {
-            existBook.setPublishDate(request.getPublishDate());
-        }
-
-        return BookDTO.BookResponse.fromEntity(existBook);
-    }
-
-    // 도서 및 상세 정보 삭제
-    @Transactional
-    public void deleteBook(Long id) {
-
-        // 1. 기존 도서 및 상세 정보 조회
         Book book = bookRepository
-                .findByIdWithBookDetail(id)
+                .findByIdWithAllDetails(id)
                 .orElseThrow(() -> new BusinessException(
-                        "Book not found with id: " + id,
-                        HttpStatus.NOT_FOUND
+                        ErrorCode.BOOK_NOT_FOUND,
+                        id
                 ));
 
-        // 2. Book과 BookDetail 삭제
-        bookRepository.delete(book);
+        return toResponse(book);
+    }
+
+    // 3. ISBN으로 도서 조회
+    public BookDTO.Response getBookByIsbn(String isbn) {
+
+        String normalizedIsbn = isbn.replace("-", "");
+
+        List<Book> books = bookRepository
+                .findByNormalizedIsbn(normalizedIsbn);
+
+        if (books.isEmpty()) {
+
+            throw new BusinessException(
+                    ErrorCode.BOOK_ISBN_NOT_FOUND,
+                    isbn
+            );
+        }
+
+        if (books.size() > 1) {
+
+            throw new BusinessException(
+                    ErrorCode.ISBN_DUPLICATE,
+                    isbn
+            );
+        }
+
+        return getBookById(books.get(0).getId());
+    }
+
+    // 4. 저자명 검색
+    public List<BookDTO.Response> getBooksByAuthor(
+            String author) {
+
+        return bookRepository
+                .findByAuthorContainingIgnoreCase(author)
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    // 5. 제목 검색
+    public List<BookDTO.Response> getBooksByTitle(
+            String title) {
+
+        return bookRepository
+                .findByTitleContainingIgnoreCase(title)
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    // 6. 출판사별 도서 조회
+    public List<BookDTO.Response> getBooksByPublisherId(
+            Long publisherId) {
+
+        // 출판사 존재 여부 검증
+        findPublisher(publisherId);
+
+        // 출판사별 도서 목록 조회
+        return bookRepository
+                .findByPublisherId(publisherId)
+                .stream()
+                .map(this::toResponse)
+                .toList();
     }
 
 
     // ==========================================
-    // 제출 2-4 신규 메서드
+    // 제출 2-5: 도서 등록
     // ==========================================
 
-    // 7. 도서 및 상세 정보 등록 (STEP 10)
+    // 7. 도서 및 상세 정보 등록
     @Transactional
     public BookDTO.Response createBook(
             BookDTO.Request request) {
 
+        // 출판사 존재 여부 검증
+        Publisher publisher =
+                findPublisher(request.getPublisherId());
+
         // ISBN 중복 검사
-        if (bookRepository.existsByIsbn(request.getIsbn())) {
-            throw new BusinessException(
-                    "이미 등록된 ISBN입니다: " + request.getIsbn(),
-                    HttpStatus.CONFLICT
-            );
-        }
+        validateIsbn(request.getIsbn(), null);
 
         // Book Entity 생성
         Book book = Book.builder()
@@ -155,13 +191,15 @@ public class BookService {
                 .publishDate(request.getPublishDate())
                 .build();
 
+        // Publisher 연관관계 설정
+        book.setPublisher(publisher);
+
         // 상세 정보가 존재하는 경우
         if (request.getDetailRequest() != null) {
 
             BookDTO.BookDetailDTO detailRequest =
                     request.getDetailRequest();
 
-            // BookDetail Entity 생성
             BookDetail bookDetail = BookDetail.builder()
                     .description(detailRequest.getDescription())
                     .language(detailRequest.getLanguage())
@@ -171,109 +209,60 @@ public class BookService {
                     .edition(detailRequest.getEdition())
                     .build();
 
-            // 양방향 연관관계 설정
             book.setBookDetail(bookDetail);
         }
 
-        // Cascade를 이용한 동시 저장
-        Book savedBook = bookRepository.save(book);
+        // Book 및 BookDetail 저장
+        Book savedBook = bookRepository.saveAndFlush(book);
 
-        return BookDTO.Response.fromEntity(savedBook);
+        // 응답 DTO 변환
+        return toResponse(savedBook);
     }
 
-    // 8. 전체 도서 및 상세 정보 조회 (STEP 11)
-    public List<BookDTO.Response> getAllBooksWithDetail() {
 
-        return bookRepository.findAllWithBookDetail()
-                .stream()
-                .map(BookDTO.Response::fromEntity)
-                .toList();
-    }
+    // ==========================================
+    // 제출 2-5: 도서 수정
+    // ==========================================
 
-    // 9. ID로 도서 및 상세 정보 조회 (STEP 11)
-    public BookDTO.Response getBookByIdWithDetail(Long id) {
-
-        Book book = bookRepository
-                .findByIdWithBookDetail(id)
-                .orElseThrow(() -> new BusinessException(
-                        "Book not found with id: " + id,
-                        HttpStatus.NOT_FOUND
-                ));
-
-        return BookDTO.Response.fromEntity(book);
-    }
-
-    // 10. ISBN으로 도서 및 상세 정보 조회 (STEP 11)
-    public BookDTO.Response getBookByIsbnWithDetail(String isbn) {
-
-        Book book = bookRepository
-                .findByIsbnWithBookDetail(isbn)
-                .orElseThrow(() -> new BusinessException(
-                        "Book not found with isbn: " + isbn,
-                        HttpStatus.NOT_FOUND
-                ));
-
-        return BookDTO.Response.fromEntity(book);
-    }
-
-    // 11. 저자명으로 도서 검색 (STEP 11)
-    public List<BookDTO.Response> searchBooksByAuthor(
-            String author) {
-
-        return bookRepository.findByAuthorContaining(author)
-                .stream()
-                .map(BookDTO.Response::fromEntity)
-                .toList();
-    }
-
-    // 12. 제목으로 도서 검색 (STEP 11)
-    public List<BookDTO.Response> searchBooksByTitle(
-            String title) {
-
-        return bookRepository.findByTitleContaining(title)
-                .stream()
-                .map(BookDTO.Response::fromEntity)
-                .toList();
-    }
+    // 8. 도서 및 상세 정보 수정
     @Transactional
     public BookDTO.Response updateBook(
             Long id, BookDTO.Request request) {
 
-        // 1. 기존 도서 및 상세 정보 조회
+        // 기존 도서 및 연관 정보 조회
         Book book = bookRepository
-                .findByIdWithBookDetail(id)
+                .findByIdWithAllDetails(id)
                 .orElseThrow(() -> new BusinessException(
-                        "Book not found with id: " + id,
-                        HttpStatus.NOT_FOUND
+                        ErrorCode.BOOK_NOT_FOUND,
+                        id
                 ));
 
-        // 2. ISBN 변경 및 중복 검사
-        if (!book.getIsbn().equals(request.getIsbn())
-                && bookRepository.existsByIsbn(request.getIsbn())) {
+        // 출판사 존재 여부 검증
+        Publisher publisher =
+                findPublisher(request.getPublisherId());
 
-            throw new BusinessException(
-                    "이미 등록된 ISBN입니다: " + request.getIsbn(),
-                    HttpStatus.CONFLICT
-            );
-        }
+        // 자기 자신을 제외한 ISBN 중복 검사
+        validateIsbn(request.getIsbn(), id);
 
-        // 3. Book 기본 정보 수정
+        // Book 기본 정보 수정
         book.setTitle(request.getTitle());
         book.setAuthor(request.getAuthor());
         book.setIsbn(request.getIsbn());
         book.setPrice(request.getPrice());
         book.setPublishDate(request.getPublishDate());
 
-        // 4. 상세 정보 요청 확인
+        // 출판사 변경
+        book.setPublisher(publisher);
+
+        // 상세 정보 요청 확인
         if (request.getDetailRequest() != null) {
 
             BookDTO.BookDetailDTO detailRequest =
                     request.getDetailRequest();
 
-            // 기존 상세 정보 조회
             BookDetail bookDetail = book.getBookDetail();
 
-            // 5. 상세 정보가 없는 경우 새로 생성
+            // 기존 상세 정보가 없으면 생성
             if (bookDetail == null) {
 
                 bookDetail = new BookDetail();
@@ -281,24 +270,94 @@ public class BookService {
                 book.setBookDetail(bookDetail);
             }
 
-            // 6. 상세 정보 수정
-            bookDetail.setDescription(detailRequest.getDescription());
-            bookDetail.setLanguage(detailRequest.getLanguage());
-            bookDetail.setPageCount(detailRequest.getPageCount());
-            bookDetail.setPublisher(detailRequest.getPublisher());
-            bookDetail.setCoverImageUrl(detailRequest.getCoverImageUrl());
-            bookDetail.setEdition(detailRequest.getEdition());
+            // 상세 정보 수정
+            bookDetail.setDescription(
+                    detailRequest.getDescription()
+            );
+
+            bookDetail.setLanguage(
+                    detailRequest.getLanguage()
+            );
+
+            bookDetail.setPageCount(
+                    detailRequest.getPageCount()
+            );
+
+            bookDetail.setPublisher(
+                    detailRequest.getPublisher()
+            );
+
+            bookDetail.setCoverImageUrl(
+                    detailRequest.getCoverImageUrl()
+            );
+
+            bookDetail.setEdition(
+                    detailRequest.getEdition()
+            );
 
         } else {
 
-            // 7. 전체 수정 요청에 상세 정보가 없으면 연결 제거
+            // 상세 정보 요청이 없으면 기존 연결 제거
             book.setBookDetail(null);
         }
 
-        // 8. DB 동기화
+        // DB 동기화
         bookRepository.flush();
 
-        // 9. 응답 DTO 변환
-        return BookDTO.Response.fromEntity(book);
+        // 응답 DTO 변환
+        return toResponse(book);
+    }
+
+
+    // ==========================================
+    // 제출 2-5: 도서 삭제
+    // ==========================================
+
+    // 9. 도서 및 상세 정보 삭제
+    @Transactional
+    public void deleteBook(Long id) {
+
+        Book book = bookRepository
+                .findByIdWithAllDetails(id)
+                .orElseThrow(() -> new BusinessException(
+                        ErrorCode.BOOK_NOT_FOUND,
+                        id
+                ));
+
+        bookRepository.delete(book);
+    }
+
+
+    // ==========================================
+    // 기존 Controller 호환용 메서드
+    // STEP 17에서 정리 예정
+    // ==========================================
+
+    public List<BookDTO.Response> getAllBooksWithDetail() {
+
+        return getAllBooks();
+    }
+
+    public BookDTO.Response getBookByIdWithDetail(Long id) {
+
+        return getBookById(id);
+    }
+
+    public BookDTO.Response getBookByIsbnWithDetail(
+            String isbn) {
+
+        return getBookByIsbn(isbn);
+    }
+
+    public List<BookDTO.Response> searchBooksByAuthor(
+            String author) {
+
+        return getBooksByAuthor(author);
+    }
+
+    public List<BookDTO.Response> searchBooksByTitle(
+            String title) {
+
+        return getBooksByTitle(title);
     }
 }

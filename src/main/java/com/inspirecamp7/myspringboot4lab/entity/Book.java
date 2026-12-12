@@ -30,7 +30,13 @@ public class Book {
 
     private Integer price;
 
-    // 일대일 연관관계
+    // Publisher와 다대일 연관관계
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "publisher_id")
+    @ToString.Exclude
+    private Publisher publisher;
+
+    // BookDetail과 일대일 연관관계
     @OneToOne(
             mappedBy = "book",
             cascade = CascadeType.ALL,
@@ -40,7 +46,7 @@ public class Book {
     @ToString.Exclude
     private BookDetail bookDetail;
 
-    // 연관관계 편의 메서드
+    // BookDetail 양방향 연관관계 편의 메서드
     public void setBookDetail(BookDetail bookDetail) {
 
         if (bookDetail != null
@@ -62,6 +68,26 @@ public class Book {
 
         if (bookDetail != null) {
             bookDetail.setBook(this);
+        }
+    }
+
+    // Publisher 양방향 연관관계 편의 메서드
+    public void setPublisher(Publisher publisher) {
+
+        if (this.publisher == publisher) {
+            return;
+        }
+
+        if (this.publisher != null) {
+            this.publisher.getBooks().remove(this);
+        }
+
+        this.publisher = publisher;
+
+        if (publisher != null
+                && !publisher.getBooks().contains(this)) {
+
+            publisher.getBooks().add(this);
         }
     }
 }
